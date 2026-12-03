@@ -543,7 +543,29 @@ all there.
 **Aggregates only, deliberately.** The registration table is keyed by client MAC
 address. Turning those into entities would be tracking everyone in the building,
 Home Assistant already has a MikroTik integration that does device tracking, and
-this is not it. A test asserts that no MAC address can reach an entity.
+this is not it. A test asserts that no client MAC address can reach an entity.
+
+### A radio is known by its MAC address, not its interface name
+
+A controller names the interfaces it provisions itself — `cap5`, `wlan3` — and
+hands the names and ifIndexes out afresh whenever it re-provisions an access
+point. Up to 0.4.1 a radio sensor was keyed by that name, so every re-provision
+created a new set of entities and orphaned the old ones.
+
+From 0.5.0 a radio sensor's `unique_id` is built from the interface MAC address
+(`ifPhysAddress`): on the controller the master interface of a radio carries the
+access point's own radio MAC, and each virtual AP an address derived from it. A
+radio this device serves itself and that reports no MAC is keyed by its band
+instead, provided it is the only one on that band; anything with neither keeps
+the old name key. The sensor follows its radio by that key, so a re-provision
+mid-run no longer leaves it unavailable until a reload.
+
+Existing entities are moved, not replaced: at setup netviz matches each radio it
+can see to the entity 0.4.1 made for it, by name, and rewrites that entity's
+`unique_id` in the registry. The `entity_id`, history, area and any dashboard or
+automation that uses it carry over. Entities orphaned by an earlier re-provision
+have no live radio to be matched to and are left for you to delete. Going back to
+0.4.1 afterwards would orphan the moved entities again.
 
 ## Not there yet
 

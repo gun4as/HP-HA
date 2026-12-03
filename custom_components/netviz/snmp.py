@@ -189,23 +189,77 @@ def _as_int(value, default: int | None = None) -> int | None:
         return default
 
 
-def radio_key(name: str, ifindex: str) -> str:
-    """The stable half of a radio sensor's unique_id.
+def name_radio_key(name: str | None, ifindex: str) -> str:
+    """The radio key netviz 0.4.1 used: the interface name, else the ifIndex.
 
-    ifIndex was the first choice, on the reasoning that an interface named after
-    an access point and a band should survive being renamed. It was the wrong way
-    round: a controller-provisioned interface is dynamic, so RouterOS hands it a
-    fresh ifIndex every time it is re-created, while the name - which the operator
-    chose - stays put. Keying by ifIndex therefore orphaned an entity on every
-    reprovision and, worse, could point an old entity's name at whichever
-    interface inherited its index.
-
-    Lives here rather than beside the entity because it is a pure function over
-    SNMP data, and this module is the one that can be tested without Home
-    Assistant. Falls back to the index where a device reports no name at all.
+    Kept for two jobs only: finding the entities 0.4.1 created so they can be
+    moved onto the stable key, and as the last fallback for a radio that has
+    neither a MAC address nor a band to be known by. It is not a stable key on a
+    CAPsMAN controller - the names `cap5`, `wlan3` are handed out afresh every
+    time the controller re-provisions, and each new name used to make a new
+    entity and orphan the old one.
     """
     slug = re.sub(r"[^a-z0-9]+", "_", str(name or "").strip().lower()).strip("_")
     return f"wifi_radio_{slug or ifindex}"
+
+
+def mac_text(raw) -> str | None:
+    """A MAC address as twelve lowercase hex digits, or None if there is none.
+
+    Accepts the six raw octets a walk with `raw_bytes` returns, or any textual
+    spelling (`AA:BB:..`, `aabb.cc..`, `0xAABB..`). An all-zero address is what an
+    interface with no hardware behind it reports, and is not an identity.
+    """
+    if raw is None:
+        return None
+    if isinstance(raw, (bytes, bytearray)):
+        digits = bytes(raw).hex() if len(raw) == 6 else ""
+    else:
+        digits = re.sub(r"[^0-9a-f]", "", str(raw).strip().lower().removeprefix("0x"))
+    if len(digits) != 12 or not int(digits, 16):
+        return None
+    return digits
+
+
+def assign_radio_keys(radios: dict[str, dict]) -> None:
+    """Give every radio the stable half of its sensor's unique_id, as `key`.
+
+    In order of preference:
+
+    1. `wifi_radio_mac_<mac>` - the interface MAC address. On a CAPsMAN
+       controller the master interface of a radio carries the access point's
+       burned-in radio MAC, and a virtual AP an address derived from it, so the
+       key survives the controller renaming and re-indexing everything on a
+       re-provision.
+    2. `wifi_radio_band_<band>` - a radio this device serves itself, known by its
+       band, where no MAC address was reported. The config entry already names
+       the device (the CAP identity, in effect), so device + band is unique as
+       long as only one local radio is on that band; where two are, neither gets
+       this key, because a band shared is not an identity.
+    3. The 0.4.1 name key, where there is nothing better.
+
+    Two radios that would still end up with the same key keep the first one and
+    the rest fall back to their name key, so a duplicate MAC on odd hardware
+    costs one stable key rather than an entity.
+    """
+    local_bands: dict[str, int] = {}
+    for radio in radios.values():
+        if radio.get("local") and radio.get("band") and not radio.get("mac"):
+            local_bands[radio["band"]] = local_bands.get(radio["band"], 0) + 1
+    taken: set[str] = set()
+    for ifindex, radio in radios.items():
+        band = radio.get("band")
+        if mac := radio.get("mac"):
+            key = f"wifi_radio_mac_{mac}"
+        elif radio.get("local") and band and local_bands.get(band) == 1:
+            slug = re.sub(r"[^a-z0-9]+", "_", str(band).lower()).strip("_")
+            key = f"wifi_radio_band_{slug}"
+        else:
+            key = name_radio_key(radio.get("name"), ifindex)
+        if key in taken:
+            key = name_radio_key(radio.get("name"), ifindex)
+        taken.add(key)
+        radio["key"] = key
 
 
 def _burned_in(raw) -> bool | None:
@@ -579,7 +633,7 @@ class SnmpClient:
         local_signals = (
             await self.walk(source.local_signal_oid) if source.local_signal_oid else {}
         )
-        physical, virtual = await self._radio_interfaces(oper or {})
+        physical, virtual, macs = await self._radio_interfaces(oper or {})
         if not registrations and not local and not local_signals and not physical:
             return {}
         signals = await self.walk(source.registration_signal_oid)
@@ -696,6 +750,17 @@ class SnmpClient:
             radio.setdefault("managed", managed)
             radio["local"] = True
 
+        # The MAC address is what a radio is keyed by - see assign_radio_keys.
+        # _radio_interfaces only walks the table when this device has radios of
+        # its own up; a controller's provisioned interfaces are ifType other, so
+        # on a controller it is walked here instead. One walk either way.
+        if by_radio and macs is None:
+            macs = await self.walk(OID_IF_PHYS_ADDR, raw_bytes=True)
+        for ifindex, radio in by_radio.items():
+            if mac := mac_text((macs or {}).get(ifindex)):
+                radio["mac"] = mac
+        assign_radio_keys(by_radio)
+
         return {
             # Counted from registrations, never from a radio's own tally, so a
             # managed AP reporting nothing does not inflate or zero the total.
@@ -788,16 +853,18 @@ class SnmpClient:
             and _as_int(oper.get(index)) == 1
         }
 
-    async def _radio_interfaces(self, oper: dict) -> tuple[dict, dict]:
+    async def _radio_interfaces(self, oper: dict) -> tuple[dict, dict, dict | None]:
         """Running radios split into the device's own and a controller's.
 
         Both dictionaries are empty when the device does not report interface
         MAC addresses; the caller then has nothing to split on and says so
-        rather than guessing which of six radios are real.
+        rather than guessing which of six radios are real. The third item is the
+        ifPhysAddress walk itself, handed back so it is not walked twice, or None
+        when there was no radio up to walk it for.
         """
         up = await self._radios_up(oper)
         if not up:
-            return {}, {}
+            return {}, {}, None
         macs = await self.walk(OID_IF_PHYS_ADDR, raw_bytes=True)
         physical, virtual = {}, {}
         for index, name in up.items():
@@ -806,7 +873,7 @@ class SnmpClient:
                     physical[index] = name
                 case False:
                     virtual[index] = name
-        return physical, virtual
+        return physical, virtual, macs
 
     def _merge_local_radios(
         self,

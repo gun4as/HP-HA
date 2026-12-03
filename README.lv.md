@@ -507,7 +507,28 @@ un skaitļi visi ir tur.
 **Apzināti tikai agregāti.** Reģistrācijas tabula ir indeksēta pēc klienta MAC
 adreses. Taisīt no tām entītijas nozīmētu izsekot visus mājā, Home Assistant tam
 jau ir sava MikroTik integrācija, un šī nav tā. Ir tests, kas apgalvo, ka neviena
-MAC adrese nevar nonākt entītijā.
+klienta MAC adrese nevar nonākt entītijā.
+
+### Radio atpazīst pēc MAC adreses, nevis interfeisa nosaukuma
+
+Kontrolieris pats nosauc interfeisus, ko izveido — `cap5`, `wlan3` — un pie katras
+AP pārprovizēšanas izdala nosaukumus un ifIndex no jauna. Līdz 0.4.1 radio sensora
+atslēga bija šis nosaukums, tāpēc katra pārprovizēšana radīja jaunas entītijas un
+vecās palika bāreņos.
+
+Kopš 0.5.0 radio sensora `unique_id` veido no interfeisa MAC adreses
+(`ifPhysAddress`): kontrolierī radio galvenajam interfeisam ir pašas AP radio MAC,
+virtuālajiem AP — no tās atvasināta adrese. Iekārtas paša radio, kas MAC neziņo,
+atslēga ir tā josla, ja uz šīs joslas tas ir vienīgais; kam nav ne viena, ne otra,
+paliek vecā nosaukuma atslēga. Sensors savu radio meklē pēc šīs atslēgas, tāpēc
+pārprovizēšana darba laikā to vairs neatstāj nepieejamu līdz pārlādei.
+
+Esošās entītijas tiek pārceltas, nevis aizstātas: iestatīšanā netviz katru redzamo
+radio sasaista ar entītiju, ko tam izveidoja 0.4.1 (pēc nosaukuma), un pārraksta
+tās `unique_id` reģistrā. `entity_id`, vēsture, zona un paneļi saglabājas.
+Entītijām, kas palika bāreņos no agrākas pārprovizēšanas, nav dzīva radio, ar ko
+tās sasaistīt — tās jādzēš pašam. Atgriešanās uz 0.4.1 pārceltās entītijas atkal
+padarītu par bāreņiem.
 
 ## Vēl nav
 

@@ -20,7 +20,7 @@ from homeassistant.const import (
     UnitOfPower,
     UnitOfTime,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
@@ -41,7 +41,7 @@ from .const import (
 )
 from .coordinator import NetvizConfigEntry, NetvizCoordinator
 from .entity import NetvizEntity, NetvizPortEntity
-from .snmp import radio_key as _radio_key
+from .snmp import name_radio_key
 from .model import (
     faceplate_geometry,
     generated_geometry,
@@ -54,38 +54,74 @@ from .model import (
 _LOGGER = logging.getLogger(__name__)
 
 
-def _migrate_radio_keys(
+def _radio_unique_id_moves(
+    registry: er.EntityRegistry, coordinator: NetvizCoordinator
+) -> dict[str, str]:
+    """Old unique_id -> stable unique_id, for every radio the device reports now.
+
+    The old key is the interface name 0.4.1 keyed by. The ifIndex key before
+    that is deliberately not looked for: 0.4.1 already moved those onto names,
+    and anything still keyed by ifIndex is an orphan - a re-provision hands old
+    ifIndexes to different radios, so matching one would graft a dead entity's
+    history onto an unrelated radio.
+
+    The mapping can only be made from a live poll - nothing in the registry says
+    which MAC address `cap5` had - so it runs at every setup rather than once on
+    a version bump, and a radio that was off at upgrade time is moved the first
+    time it is seen again. An orphan from an earlier re-provision has no current
+    radio to map to and stays where it is, to be deleted by hand.
+    """
+    entry_id = coordinator.config_entry.entry_id
+    moves: dict[str, str] = {}
+    for ifindex, radio in coordinator.wireless.get("radios", {}).items():
+        new_unique = f"{entry_id}_{radio['key']}"
+        old_unique = f"{entry_id}_{name_radio_key(radio.get('name'), ifindex)}"
+        if old_unique == new_unique or old_unique in moves:
+            continue
+        if registry.async_get_entity_id("sensor", DOMAIN, old_unique) is None:
+            continue
+        moves[old_unique] = new_unique
+    return moves
+
+
+async def _migrate_radio_unique_ids(
     hass: HomeAssistant, coordinator: NetvizCoordinator
 ) -> None:
-    """Move a radio sensor from its ifIndex key onto its name.
+    """Move radio sensors off their interface name onto their stable key.
 
-    Only entities this integration can still account for are moved: the radios
-    the device reports right now. An orphan left by an earlier reprovision has no
-    name to move it to and stays where it is, to be deleted by hand.
+    Rewrites the unique_id in place, so the entity_id, its history in the
+    recorder, its area, its customised name and every dashboard or automation
+    that names it all carry over. Done before the entities are added, so the
+    platform finds the moved registry entry instead of creating a second one.
     """
     registry = er.async_get(hass)
-    entry_id = coordinator.config_entry.entry_id
-    for ifindex, radio in coordinator.wireless.get("radios", {}).items():
-        new_key = _radio_key(radio.get("name"), ifindex)
-        if new_key == f"wifi_radio_{ifindex}":
-            continue
-        old_unique = f"{entry_id}_wifi_radio_{ifindex}"
-        entity_id = registry.async_get_entity_id("sensor", DOMAIN, old_unique)
-        if entity_id is None:
-            continue
-        # A name-keyed entity may already exist, from a later poll that saw the
-        # same radio. Two entities cannot share a unique_id, so leave the old one
-        # alone rather than failing the whole setup.
-        if registry.async_get_entity_id("sensor", DOMAIN, f"{entry_id}_{new_key}"):
-            continue
+    moves = _radio_unique_id_moves(registry, coordinator)
+    if not moves:
+        return
+    title = coordinator.config_entry.title
+
+    @callback
+    def _move(entity: er.RegistryEntry) -> dict | None:
+        if entity.domain != "sensor" or (new := moves.get(entity.unique_id)) is None:
+            return None
+        # A stable-keyed entity may already exist - from a downgrade and upgrade,
+        # or two old keys that resolve to one radio. Two entities cannot share a
+        # unique_id, so the old one is left alone rather than failing setup.
+        if registry.async_get_entity_id("sensor", DOMAIN, new) is not None:
+            _LOGGER.warning(
+                "%s: %s not re-keyed to %s, an entity already has that key - "
+                "the old one can be deleted",
+                title,
+                entity.entity_id,
+                new,
+            )
+            return None
         _LOGGER.info(
-            "%s: re-keying %s from ifIndex %s to %s",
-            coordinator.config_entry.title,
-            entity_id,
-            ifindex,
-            new_key,
+            "%s: re-keying %s from %s to %s", title, entity.entity_id, entity.unique_id, new
         )
-        registry.async_update_entity(entity_id, new_unique_id=f"{entry_id}_{new_key}")
+        return {"new_unique_id": new}
+
+    await er.async_migrate_entries(hass, coordinator.config_entry.entry_id, _move)
 
 
 def _undo_our_own_disable(
@@ -109,9 +145,9 @@ def _undo_our_own_disable(
     """
     registry = er.async_get(hass)
     entry_id = coordinator.config_entry.entry_id
-    for ifindex, radio in coordinator.wireless.get("radios", {}).items():
+    for radio in coordinator.wireless.get("radios", {}).values():
         entity_id = registry.async_get_entity_id(
-            "sensor", DOMAIN, f"{entry_id}_{_radio_key(radio.get('name'), ifindex)}"
+            "sensor", DOMAIN, f"{entry_id}_{radio['key']}"
         )
         if entity_id is None:
             continue
@@ -284,14 +320,14 @@ async def async_setup_entry(
     # Wireless only exists where a device reports any. Anything else returns an
     # empty aggregate and gets no entities rather than a row of zeroes.
     if wireless := coordinator.wireless:
-        _migrate_radio_keys(hass, coordinator)
+        await _migrate_radio_unique_ids(hass, coordinator)
         _undo_our_own_disable(hass, coordinator)
         entities.append(
             NetvizSystemSensor(coordinator, WIRELESS_CLIENTS_SENSOR)
         )
         entities += [NetvizSsidSensor(coordinator, ssid) for ssid in wireless["ssids"]]
         entities += [
-            NetvizRadioSensor(coordinator, ifindex, radio["name"])
+            NetvizRadioSensor(coordinator, ifindex, radio)
             for ifindex, radio in wireless["radios"].items()
         ]
 
@@ -357,7 +393,7 @@ class NetvizRadioSensor(NetvizEntity, SensorEntity):
     _attr_icon = "mdi:access-point"
 
     def __init__(
-        self, coordinator: NetvizCoordinator, ifindex: str, name: str
+        self, coordinator: NetvizCoordinator, ifindex: str, radio: dict
     ) -> None:
         # On by default, including the interfaces a controller provisions for the
         # access points it manages. Those were off at first, on the reasoning that
@@ -365,14 +401,27 @@ class NetvizRadioSensor(NetvizEntity, SensorEntity):
         # the reason to point netviz at one at all, and having to enable
         # twenty-one entities by hand to get it is not a sensible default. It is
         # radios, not clients, so the count stays bounded by the estate.
-        # Keyed by the interface name, not its ifIndex - see _radio_key.
-        super().__init__(coordinator, _radio_key(name, ifindex))
+        # Keyed by the radio's MAC address, not its interface name or ifIndex -
+        # a CAPsMAN re-provision changes both. See assign_radio_keys.
+        super().__init__(coordinator, radio["key"])
+        self._key = radio["key"]
         self._ifindex = ifindex
-        self._attr_translation_placeholders = {"radio": name}
+        self._attr_translation_placeholders = {"radio": radio["name"]}
 
     @property
     def _bucket(self) -> dict:
-        return self.coordinator.wireless.get("radios", {}).get(self._ifindex, {})
+        # Found by key, so a radio the controller re-provisioned under a new
+        # ifIndex stays attached to this entity instead of going unavailable
+        # until the next reload. The last known ifIndex is the cheap first try.
+        radios = self.coordinator.wireless.get("radios", {})
+        bucket = radios.get(self._ifindex)
+        if bucket is not None and bucket.get("key") == self._key:
+            return bucket
+        for ifindex, bucket in radios.items():
+            if bucket.get("key") == self._key:
+                self._ifindex = ifindex
+                return bucket
+        return {}
 
     @property
     def native_value(self):

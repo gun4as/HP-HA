@@ -48,31 +48,100 @@ def test_sw_version_comes_from_the_revision_field(descr, expected):
     assert snmp.sw_version_from_descr(descr) == expected
 
 
-def test_a_radio_is_keyed_by_its_name_not_its_index():
-    """Why the key moved off ifIndex.
-
-    A controller-provisioned interface is dynamic: RouterOS hands it a fresh
-    ifIndex every time it is re-created, while the operator-chosen name stays.
-    Keying by index orphaned an entity on every reprovision, and could point an
-    old entity's name at whichever interface inherited its index.
-    """
-    assert snmp.radio_key("wlan1", "7") == "wifi_radio_wlan1"
-    assert snmp.radio_key("24Ghz-old home-1-2", "264") == "wifi_radio_24ghz_old_home_1_2"
-    # the same radio after a reprovision gives the same key
-    assert snmp.radio_key("24Ghz-old home-1-2", "991") == snmp.radio_key(
-        "24Ghz-old home-1-2", "264"
+def test_the_old_name_key_is_still_computed_the_old_way():
+    """0.4.1 keyed a radio by its interface name. That key has to be reproduced
+    exactly, or the migration cannot find the entities to move."""
+    assert snmp.name_radio_key("wlan1", "7") == "wifi_radio_wlan1"
+    assert (
+        snmp.name_radio_key("24Ghz-old home-1-2", "264")
+        == "wifi_radio_24ghz_old_home_1_2"
     )
-    # two different radios never collide
-    assert snmp.radio_key("wifi1", "2") != snmp.radio_key("wifi2", "3")
+    assert snmp.name_radio_key("wifi1", "2") != snmp.name_radio_key("wifi2", "3")
 
 
-def test_a_radio_with_no_name_falls_back_to_its_index():
-    """A key has to exist even where the device names nothing."""
-    assert snmp.radio_key("", "14") == "wifi_radio_14"
-    assert snmp.radio_key(None, "14") == "wifi_radio_14"
-    assert snmp.radio_key("   ", "14") == "wifi_radio_14"
-    # and a name that slugs away to nothing is the same case
-    assert snmp.radio_key("---", "14") == "wifi_radio_14"
+def test_the_old_name_key_falls_back_to_the_index():
+    assert snmp.name_radio_key("", "14") == "wifi_radio_14"
+    assert snmp.name_radio_key(None, "14") == "wifi_radio_14"
+    assert snmp.name_radio_key("   ", "14") == "wifi_radio_14"
+    assert snmp.name_radio_key("---", "14") == "wifi_radio_14"
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (bytes.fromhex("4c5e0c112233"), "4c5e0c112233"),
+        (bytearray.fromhex("4e5e0c112233"), "4e5e0c112233"),
+        ("4C:5E:0C:11:22:33", "4c5e0c112233"),
+        ("4c5e.0c11.2233", "4c5e0c112233"),
+        ("0x4C5E0C112233", "4c5e0c112233"),
+        (bytes(6), None),  # no hardware behind it
+        (b"", None),
+        (bytes([1, 2]), None),
+        ("", None),
+        (None, None),
+    ],
+)
+def test_a_mac_address_is_normalised(raw, expected):
+    assert snmp.mac_text(raw) == expected
+
+
+def test_a_radio_is_keyed_by_its_mac_address():
+    """Why the key moved off the name.
+
+    On a CAPsMAN controller the interface names (cap5, wlan3) are handed out
+    afresh on every re-provision. Each new name made a new entity and orphaned
+    the old one - a couple of hundred of them before anyone noticed.
+    """
+    radios = {
+        "262": {"name": "cap5", "mac": "4c5e0c112233"},
+        "263": {"name": "cap6", "mac": "4e5e0c112233"},
+    }
+    snmp.assign_radio_keys(radios)
+    assert radios["262"]["key"] == "wifi_radio_mac_4c5e0c112233"
+    assert radios["263"]["key"] == "wifi_radio_mac_4e5e0c112233"
+
+    # the same radios after a re-provision: new names, new indexes, same keys
+    later = {
+        "901": {"name": "cap11", "mac": "4c5e0c112233"},
+        "902": {"name": "cap12", "mac": "4e5e0c112233"},
+    }
+    snmp.assign_radio_keys(later)
+    assert {r["key"] for r in later.values()} == {r["key"] for r in radios.values()}
+
+
+def test_a_local_radio_without_a_mac_is_keyed_by_its_band():
+    radios = {
+        "1": {"name": "wlan1", "local": True, "band": "2.4G"},
+        "2": {"name": "wlan2", "local": True, "band": "5G"},
+    }
+    snmp.assign_radio_keys(radios)
+    assert radios["1"]["key"] == "wifi_radio_band_2_4g"
+    assert radios["2"]["key"] == "wifi_radio_band_5g"
+
+
+def test_a_shared_band_is_not_an_identity():
+    """Two local radios on one band cannot be told apart by it."""
+    radios = {
+        "1": {"name": "wlan1", "local": True, "band": "5G"},
+        "2": {"name": "wlan2", "local": True, "band": "5G"},
+        # and a controller's radio has no band of this device's to be known by
+        "9": {"name": "cap3", "band": "2.4G"},
+    }
+    snmp.assign_radio_keys(radios)
+    assert radios["1"]["key"] == "wifi_radio_wlan1"
+    assert radios["2"]["key"] == "wifi_radio_wlan2"
+    assert radios["9"]["key"] == "wifi_radio_cap3"
+
+
+def test_a_duplicate_mac_costs_a_stable_key_not_an_entity():
+    radios = {
+        "1": {"name": "wlan1", "mac": "4c5e0c112233"},
+        "2": {"name": "wlan2", "mac": "4c5e0c112233"},
+    }
+    snmp.assign_radio_keys(radios)
+    keys = [r["key"] for r in radios.values()]
+    assert len(set(keys)) == 2
+    assert "wifi_radio_mac_4c5e0c112233" in keys
 
 
 # ------------------------------------------------------------------ serial number
@@ -829,3 +898,86 @@ async def test_discovery_detects_poe_without_a_prior_probe(rb2011):
     data = await client.poll(ports)
     poe_port = next(p for p in data["ports"].values() if "poe_status" in p)
     assert poe_port["poe_status"] in ("searching", "delivering", "disabled")
+
+
+# IF-MIB, the controller's interface table and its registration table: the
+# tables a re-provision renumbers.
+_REINDEXED = (
+    "1.3.6.1.2.1.2.2.1.",
+    "1.3.6.1.2.1.31.1.1.1.",
+    "1.3.6.1.4.1.14988.1.1.1.7.1.",
+    "1.3.6.1.4.1.14988.1.1.1.5.1.",
+)
+
+
+def _reprovision(snapshot, shift: int = 500) -> None:
+    """Re-create every controller interface under a new ifIndex and a new name,
+    the way CAPsMAN does when it re-provisions an access point."""
+    cm = snapshot.data["walks"]["1.3.6.1.4.1.14988.1.1.1.7.1.2"]
+    moved = {i.split(".")[0] for i in cm}
+    renumbered = {str(int(m) + shift) for m in moved}
+
+    def remap(index: str) -> str:
+        parts = index.split(".")
+        if parts[-1] in moved:
+            parts[-1] = str(int(parts[-1]) + shift)
+        return ".".join(parts)
+
+    for section in ("walks", "counters_t1"):
+        for oid, table in snapshot.data.get(section, {}).items():
+            if oid.startswith(_REINDEXED):
+                snapshot.data[section][oid] = {remap(k): v for k, v in table.items()}
+    for oid in ("1.3.6.1.2.1.31.1.1.1.1", "1.3.6.1.2.1.2.2.1.2"):
+        table = snapshot.data["walks"].get(oid, {})
+        for index in list(table):
+            if index in renumbered:
+                table[index] = f"cap{index}"
+
+
+async def test_every_controller_radio_is_keyed_by_its_mac(capsman_provisioned):
+    data = await FixtureClient(capsman_provisioned).poll(
+        capsman_provisioned.physical_ports()
+    )
+    radios = data["wireless"]["radios"]
+    assert radios
+    for radio in radios.values():
+        assert radio["mac"], f"{radio['name']} reported an interface MAC"
+        assert radio["key"] == f"wifi_radio_mac_{radio['mac']}"
+    assert len({r["key"] for r in radios.values()}) == len(radios)
+
+
+async def test_a_reprovision_keeps_every_radio_key(capsman_provisioned):
+    """The regression this key exists for: new names, new indexes, same keys."""
+    before = await FixtureClient(capsman_provisioned).poll(
+        capsman_provisioned.physical_ports()
+    )
+    _reprovision(capsman_provisioned)
+    after = await FixtureClient(capsman_provisioned).poll(
+        capsman_provisioned.physical_ports()
+    )
+    old, new = before["wireless"]["radios"], after["wireless"]["radios"]
+    assert set(old) != set(new), "the indexes did change"
+    assert {r["name"] for r in old.values()} != {r["name"] for r in new.values()}
+    assert {r["key"] for r in old.values()} == {r["key"] for r in new.values()}
+    # and per radio the client count followed its key, not its old index
+    by_key = {r["key"]: r["clients"] for r in new.values()}
+    for radio in old.values():
+        assert by_key[radio["key"]] == radio["clients"]
+
+
+async def test_an_access_points_own_radios_are_keyed_by_mac(capac_silent):
+    data = await FixtureClient(capac_silent).poll(capac_silent.physical_ports())
+    keys = [r["key"] for r in data["wireless"]["radios"].values()]
+    assert len(keys) == 2
+    assert all(k.startswith("wifi_radio_mac_") for k in keys)
+
+
+async def test_without_interface_macs_the_name_key_remains(capsman):
+    """An older capture with no ifPhysAddress: nothing better to key by, so the
+    0.4.1 key stays and the migration has nothing to move - except for a local
+    radio alone on its band, which moves to the band key."""
+    data = await FixtureClient(capsman).poll(capsman.physical_ports())
+    for ifindex, radio in data["wireless"]["radios"].items():
+        assert "mac" not in radio
+        if not radio.get("local"):
+            assert radio["key"] == snmp.name_radio_key(radio["name"], ifindex)
