@@ -517,11 +517,20 @@ atslēga bija šis nosaukums, tāpēc katra pārprovizēšana radīja jaunas ent
 vecās palika bāreņos.
 
 Kopš 0.5.0 radio sensora `unique_id` veido no interfeisa MAC adreses
-(`ifPhysAddress`): kontrolierī radio galvenajam interfeisam ir pašas AP radio MAC,
-virtuālajiem AP — no tās atvasināta adrese. Iekārtas paša radio, kas MAC neziņo,
-atslēga ir tā josla, ja uz šīs joslas tas ir vienīgais; kam nav ne viena, ne otra,
-paliek vecā nosaukuma atslēga. Sensors savu radio meklē pēc šīs atslēgas, tāpēc
-pārprovizēšana darba laikā to vairs neatstāj nepieejamu līdz pārlādei.
+(`ifPhysAddress`). Radio galvenajam interfeisam ir pašas AP iededzinātā radio MAC
+— izmērīts uz kontroliera un uz abām cAP ax — tāpēc tiem atslēga pārdzīvo gan
+pārsaukšanu, gan pārindeksēšanu. Iekārtas paša radio, kas MAC neziņo, atslēga ir
+tā josla, ja uz šīs joslas tas ir vienīgais; kam nav ne viena, ne otra, paliek
+vecā nosaukuma atslēga.
+
+Virtuālais AP ir vājākais gadījums, un to vērts pateikt tieši. Tā adrese **nav**
+atvasināta no sava galvenā: uz viena kontroliera `24Ghz-<ap>-1-2` bija `4a:..:41`,
+kura iededzinātā forma pieder 5 GHz galvenajam, ne tā paša radio. Lokāli
+administrētās adreses tiek izdalītas secīgi no iekārtas pūla izveides kārtībā —
+tas pats mehānisms, kas `ifIndex` padara nenoturīgu — tāpēc virtuālā AP atslēga
+pārprovizēšanā var pārbīdīties. Pārprovizēšana nav izmērīta, tāpēc to
+neapgalvojam ne par vienu pusi. Par nosaukuma atslēgu tas tāpat ir labāk, jo
+pārsaukšana vien vairs nemaksā entītiju.
 
 Esošās entītijas tiek pārceltas, nevis aizstātas: iestatīšanā netviz katru redzamo
 radio sasaista ar entītiju, ko tam izveidoja 0.4.1 (pēc nosaukuma), un pārraksta

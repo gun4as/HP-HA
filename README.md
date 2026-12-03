@@ -553,12 +553,20 @@ point. Up to 0.4.1 a radio sensor was keyed by that name, so every re-provision
 created a new set of entities and orphaned the old ones.
 
 From 0.5.0 a radio sensor's `unique_id` is built from the interface MAC address
-(`ifPhysAddress`): on the controller the master interface of a radio carries the
-access point's own radio MAC, and each virtual AP an address derived from it. A
-radio this device serves itself and that reports no MAC is keyed by its band
-instead, provided it is the only one on that band; anything with neither keeps
-the old name key. The sensor follows its radio by that key, so a re-provision
-mid-run no longer leaves it unavailable until a reload.
+(`ifPhysAddress`). The master interface of a radio carries the access point's
+own burned-in radio MAC — measured on a controller and on two cAP ax — so for
+those the key survives both a rename and a re-index. A radio this device serves
+itself and that reports no MAC is keyed by its band instead, provided it is the
+only one on that band; anything with neither keeps the old name key.
+
+A virtual AP is a weaker case, and worth stating plainly. Its address is **not**
+derived from its master's: on one controller `24Ghz-<ap>-1-2` read `4a:..:41`,
+whose burned-in form belongs to the 5 GHz master, not to its own. The
+locally-administered addresses are handed out in sequence from the device's pool
+in creation order — the same mechanism that makes ifIndex unstable — so a virtual
+AP's key may shift on a re-provision. Nobody has measured one, so this is neither
+claimed nor ruled out. It is still better than the name key, because a rename on
+its own no longer costs an entity.
 
 Existing entities are moved, not replaced: at setup netviz matches each radio it
 can see to the entity 0.4.1 made for it, by name, and rewrites that entity's

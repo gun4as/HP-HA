@@ -226,11 +226,20 @@ def assign_radio_keys(radios: dict[str, dict]) -> None:
 
     In order of preference:
 
-    1. `wifi_radio_mac_<mac>` - the interface MAC address. On a CAPsMAN
-       controller the master interface of a radio carries the access point's
-       burned-in radio MAC, and a virtual AP an address derived from it, so the
-       key survives the controller renaming and re-indexing everything on a
-       re-provision.
+    1. `wifi_radio_mac_<mac>` - the interface MAC address. The master interface
+       of a radio carries the access point's burned-in address, measured on a
+       controller and on two cAP ax, so for those the key survives a rename and a
+       re-index.
+
+       A virtual AP is weaker, and the earlier claim that its address is derived
+       from its master's does not hold: on one controller `24Ghz-<ap>-1-2` read
+       `4a:..:41`, whose burned-in form belongs to the 5 GHz master rather than
+       to its own. The locally-administered addresses are handed out in sequence
+       from the device's pool in creation order - which is the same mechanism
+       that makes ifIndex unstable, so a virtual AP's key may well shift on a
+       re-provision. Nobody has measured one, so this is neither claimed nor
+       ruled out; it is better than the name key either way, because a rename
+       alone no longer costs an entity.
     2. `wifi_radio_band_<band>` - a radio this device serves itself, known by its
        band, where no MAC address was reported. The config entry already names
        the device (the CAP identity, in effect), so device + band is unique as
