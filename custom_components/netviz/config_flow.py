@@ -70,7 +70,7 @@ def _credentials(data: dict[str, Any]) -> SnmpCredentials:
 
 
 async def _probe(data: dict[str, Any]) -> dict[str, str | None]:
-    client = SnmpClient(_credentials(data))
+    client = await SnmpClient.create(_credentials(data))
     try:
         return await client.probe()
     finally:
