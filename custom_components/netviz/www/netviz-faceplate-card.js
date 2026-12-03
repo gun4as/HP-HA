@@ -485,9 +485,13 @@ class NetvizFaceplateCard extends HTMLElement {
       // reports none. Naming the band from the interface would be a guess.
       if (!attrs.band) lines.push("band unknown - the device reports no frequency");
       if (attrs.managed) {
+        // Deliberately silent about where the clients are counted. On legacy
+        // CAPsMAN the controller had them; on RouterOS's newer wifi package
+        // nothing reports them at all, controller included, so naming a place
+        // to look would send people somewhere there is nothing to find.
         lines.push(
-          "managed by a controller - SSID and clients are on it; the band is " +
-          "this radio's own report"
+          "provisioned by a controller - this device reports no clients or " +
+          "SSID for it; the band is this radio's own report"
         );
       } else if (Number.isFinite(clients)) {
         lines.push(`${clients} client${clients === 1 ? "" : "s"}`);
@@ -559,4 +563,4 @@ window.customCards.push({
   preview: false,
 });
 
-console.info("%c netviz-faceplate-card %c 0.4.7 ", "background:#2ea3f2;color:#fff", "");
+console.info("%c netviz-faceplate-card %c 0.4.8 ", "background:#2ea3f2;color:#fff", "");

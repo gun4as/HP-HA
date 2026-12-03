@@ -41,6 +41,7 @@ from .const import (
 )
 from .coordinator import NetvizConfigEntry, NetvizCoordinator
 from .entity import NetvizEntity, NetvizPortEntity
+from .snmp import radio_key as _radio_key
 from .model import (
     faceplate_geometry,
     generated_geometry,
@@ -51,6 +52,40 @@ from .model import (
 
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def _migrate_radio_keys(
+    hass: HomeAssistant, coordinator: NetvizCoordinator
+) -> None:
+    """Move a radio sensor from its ifIndex key onto its name.
+
+    Only entities this integration can still account for are moved: the radios
+    the device reports right now. An orphan left by an earlier reprovision has no
+    name to move it to and stays where it is, to be deleted by hand.
+    """
+    registry = er.async_get(hass)
+    entry_id = coordinator.config_entry.entry_id
+    for ifindex, radio in coordinator.wireless.get("radios", {}).items():
+        new_key = _radio_key(radio.get("name"), ifindex)
+        if new_key == f"wifi_radio_{ifindex}":
+            continue
+        old_unique = f"{entry_id}_wifi_radio_{ifindex}"
+        entity_id = registry.async_get_entity_id("sensor", DOMAIN, old_unique)
+        if entity_id is None:
+            continue
+        # A name-keyed entity may already exist, from a later poll that saw the
+        # same radio. Two entities cannot share a unique_id, so leave the old one
+        # alone rather than failing the whole setup.
+        if registry.async_get_entity_id("sensor", DOMAIN, f"{entry_id}_{new_key}"):
+            continue
+        _LOGGER.info(
+            "%s: re-keying %s from ifIndex %s to %s",
+            coordinator.config_entry.title,
+            entity_id,
+            ifindex,
+            new_key,
+        )
+        registry.async_update_entity(entity_id, new_unique_id=f"{entry_id}_{new_key}")
 
 
 def _undo_our_own_disable(
@@ -74,9 +109,9 @@ def _undo_our_own_disable(
     """
     registry = er.async_get(hass)
     entry_id = coordinator.config_entry.entry_id
-    for ifindex in coordinator.wireless.get("radios", {}):
+    for ifindex, radio in coordinator.wireless.get("radios", {}).items():
         entity_id = registry.async_get_entity_id(
-            "sensor", DOMAIN, f"{entry_id}_wifi_radio_{ifindex}"
+            "sensor", DOMAIN, f"{entry_id}_{_radio_key(radio.get('name'), ifindex)}"
         )
         if entity_id is None:
             continue
@@ -249,6 +284,7 @@ async def async_setup_entry(
     # Wireless only exists where a device reports any. Anything else returns an
     # empty aggregate and gets no entities rather than a row of zeroes.
     if wireless := coordinator.wireless:
+        _migrate_radio_keys(hass, coordinator)
         _undo_our_own_disable(hass, coordinator)
         entities.append(
             NetvizSystemSensor(coordinator, WIRELESS_CLIENTS_SENSOR)
@@ -329,10 +365,8 @@ class NetvizRadioSensor(NetvizEntity, SensorEntity):
         # the reason to point netviz at one at all, and having to enable
         # twenty-one entities by hand to get it is not a sensible default. It is
         # radios, not clients, so the count stays bounded by the estate.
-        # Keyed by ifIndex rather than by name: a CAPsMAN interface is named
-        # after the access point and the band, and renaming either should not
-        # orphan the history.
-        super().__init__(coordinator, f"wifi_radio_{ifindex}")
+        # Keyed by the interface name, not its ifIndex - see _radio_key.
+        super().__init__(coordinator, _radio_key(name, ifindex))
         self._ifindex = ifindex
         self._attr_translation_placeholders = {"radio": name}
 

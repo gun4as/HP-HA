@@ -189,6 +189,25 @@ def _as_int(value, default: int | None = None) -> int | None:
         return default
 
 
+def radio_key(name: str, ifindex: str) -> str:
+    """The stable half of a radio sensor's unique_id.
+
+    ifIndex was the first choice, on the reasoning that an interface named after
+    an access point and a band should survive being renamed. It was the wrong way
+    round: a controller-provisioned interface is dynamic, so RouterOS hands it a
+    fresh ifIndex every time it is re-created, while the name - which the operator
+    chose - stays put. Keying by ifIndex therefore orphaned an entity on every
+    reprovision and, worse, could point an old entity's name at whichever
+    interface inherited its index.
+
+    Lives here rather than beside the entity because it is a pure function over
+    SNMP data, and this module is the one that can be tested without Home
+    Assistant. Falls back to the index where a device reports no name at all.
+    """
+    slug = re.sub(r"[^a-z0-9]+", "_", str(name or "").strip().lower()).strip("_")
+    return f"wifi_radio_{slug or ifindex}"
+
+
 def _burned_in(raw) -> bool | None:
     """Whether a MAC address was set in hardware rather than by software.
 
@@ -849,9 +868,12 @@ class SnmpClient:
             # tally is the fallback for when no registration table answered.
             if not radio["clients"]:
                 if managed:
-                    # Its own tally counts clients on the local SSID, which is
+                            # Its own tally counts clients on the local SSID, which is
                     # not the one being served. Zero here would read as "nobody
-                    # is connected" on a radio carrying a dozen clients.
+                    # is connected" on a radio carrying a dozen clients. Where
+                    # the clients ARE counted depends on the vintage: legacy
+                    # CAPsMAN put them on the controller, while RouterOS's newer
+                    # wifi package reports them nowhere over SNMP at all.
                     radio["clients"] = None
                 else:
                     radio["clients"] = info["clients"]

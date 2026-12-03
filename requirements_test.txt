@@ -1,5 +1,7 @@
 # The SNMP layer is deliberately free of Home Assistant imports, so its tests
-# need nothing but pytest and the same pysnmp the integration pins.
+# need nothing but pytest and the pysnmp version the integration asks for. Pinned
+# here, unlike the manifest: a test run should be reproducible, and nothing in CI
+# depends on following Home Assistant's own upgrades.
 pysnmp==7.1.27
 pytest>=8.3
 pytest-asyncio>=0.24
