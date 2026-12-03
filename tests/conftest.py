@@ -81,7 +81,15 @@ class Snapshot:
         return out
 
 
+class _StubMibBuilder:
+    def load_modules(self, *names) -> None:
+        pass
+
+
 class _StubEngine:
+    def get_mib_builder(self) -> _StubMibBuilder:
+        return _StubMibBuilder()
+
     def close_dispatcher(self) -> None:
         pass
 

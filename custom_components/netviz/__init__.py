@@ -43,8 +43,16 @@ async def _register_card(hass: HomeAssistant) -> None:
     have to add a Lovelace resource by hand - the step half of all custom cards
     trip over.
     """
-    if hass.data.get(f"{DOMAIN}_card_registered"):
+    # Claimed before the first await. Entries set up concurrently at startup,
+    # and when the flag was only set at the end, two of them could both pass
+    # this check while the first was still in the executor - the second then
+    # failed setup with "method GET is already registered". The claim is never
+    # given back: a second attempt would hit that same error, or the same
+    # missing file.
+    key = f"{DOMAIN}_card_registered"
+    if key in hass.data:
         return
+    hass.data[key] = True
     path = Path(__file__).parent / "www" / CARD_FILENAME
     # stat() and is_file() both block - do it in one trip to the executor
     mtime = await hass.async_add_executor_job(_card_mtime, path)
@@ -73,7 +81,6 @@ async def _register_card(hass: HomeAssistant) -> None:
         )
         return
     _LOGGER.info("faceplate card registered: %s?v=%s", CARD_URL, mtime)
-    hass.data[f"{DOMAIN}_card_registered"] = True
 
 
 async def _reconcile_identity(
@@ -128,7 +135,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: NetvizConfigEntry) -> bo
             _LOGGER.error("model not found: %s", err)
             return False
 
-    client = SnmpClient(_credentials(dict(entry.data)))
+    client = await SnmpClient.create(_credentials(dict(entry.data)))
     scan_interval = int(entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL))
     coordinator = NetvizCoordinator(hass, entry, client, model, scan_interval)
 

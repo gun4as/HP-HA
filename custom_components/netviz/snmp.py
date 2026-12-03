@@ -330,14 +330,36 @@ def _portlist(raw: bytes) -> set[int]:
     return ports
 
 
+def _new_engine() -> SnmpEngine:
+    """An engine with every MIB module it will ever need already in memory.
+
+    Blocking - for the executor. pysnmp reads its MIB modules from disk: part of
+    them in the SnmpEngine constructor, the rest lazily, the first time a
+    response is decoded. In the event loop both show up in the HA log as
+    "Detected blocking call to listdir/open". Loading everything up front costs
+    about 0.3 s and a few MB once per client, and nothing touches the disk after.
+    """
+    engine = SnmpEngine()
+    engine.get_mib_builder().load_modules()
+    return engine
+
+
 class SnmpClient:
-    """One agent. Lives as long as the config entry."""
+    """One agent. Lives as long as the config entry.
+
+    Inside a running event loop build it with `await SnmpClient.create(...)`,
+    which does the disk work in a thread. The plain constructor does it in place
+    and is meant for synchronous callers such as the command line.
+    """
 
     def __init__(
-        self, creds: SnmpCredentials, profile: profiles.Profile | None = None
+        self,
+        creds: SnmpCredentials,
+        profile: profiles.Profile | None = None,
+        engine: SnmpEngine | None = None,
     ) -> None:
         self._creds = creds
-        self._engine = SnmpEngine()
+        self._engine = engine if engine is not None else _new_engine()
         self._auth = _auth_data(creds)
         self._transport: UdpTransportTarget | None = None
         self._lock = asyncio.Lock()
@@ -347,6 +369,14 @@ class SnmpClient:
         # Until sysObjectID has been read, assume nothing beyond standard MIBs.
         self.profile = profile or profiles.GENERIC
         self._detected = profile is not None
+
+    @classmethod
+    async def create(
+        cls, creds: SnmpCredentials, profile: profiles.Profile | None = None
+    ) -> SnmpClient:
+        """Build a client without blocking the running event loop."""
+        engine = await asyncio.get_running_loop().run_in_executor(None, _new_engine)
+        return cls(creds, profile, engine=engine)
 
     async def _target(self) -> UdpTransportTarget:
         if self._transport is None:
