@@ -119,9 +119,11 @@ down, orange PoE — so the icon, the faceplate and the docs all say the same th
 
 ### Dependencies
 
-`manifest.json` pins `pysnmp==7.1.27` — exactly the version HA Core already ships
-for its built-in `snmp` and `brother` integrations. Installing therefore downloads
-nothing extra and cannot create a version conflict.
+`manifest.json` asks for `pysnmp>=7.1.27` — 7.1.27 is the version HA Core already
+ships for its built-in `snmp` and `brother` integrations, so installing downloads
+nothing extra. A minimum rather than a pin on purpose: hassfest rejects pinning a
+package Home Assistant itself depends on, because a pin would stop Core updating
+it underneath us.
 
 ## Configuration
 
