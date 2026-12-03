@@ -48,6 +48,33 @@ def test_sw_version_comes_from_the_revision_field(descr, expected):
     assert snmp.sw_version_from_descr(descr) == expected
 
 
+def test_a_radio_is_keyed_by_its_name_not_its_index():
+    """Why the key moved off ifIndex.
+
+    A controller-provisioned interface is dynamic: RouterOS hands it a fresh
+    ifIndex every time it is re-created, while the operator-chosen name stays.
+    Keying by index orphaned an entity on every reprovision, and could point an
+    old entity's name at whichever interface inherited its index.
+    """
+    assert snmp.radio_key("wlan1", "7") == "wifi_radio_wlan1"
+    assert snmp.radio_key("24Ghz-old home-1-2", "264") == "wifi_radio_24ghz_old_home_1_2"
+    # the same radio after a reprovision gives the same key
+    assert snmp.radio_key("24Ghz-old home-1-2", "991") == snmp.radio_key(
+        "24Ghz-old home-1-2", "264"
+    )
+    # two different radios never collide
+    assert snmp.radio_key("wifi1", "2") != snmp.radio_key("wifi2", "3")
+
+
+def test_a_radio_with_no_name_falls_back_to_its_index():
+    """A key has to exist even where the device names nothing."""
+    assert snmp.radio_key("", "14") == "wifi_radio_14"
+    assert snmp.radio_key(None, "14") == "wifi_radio_14"
+    assert snmp.radio_key("   ", "14") == "wifi_radio_14"
+    # and a name that slugs away to nothing is the same case
+    assert snmp.radio_key("---", "14") == "wifi_radio_14"
+
+
 # ------------------------------------------------------------------ serial number
 
 
@@ -168,7 +195,13 @@ async def test_rates_need_two_samples(aruba):
         if key not in moved:
             continue
         expected = (int(t1[key]) - int(t0[key])) * 8 / aruba.gap
-        assert port["rx_bps"] == pytest.approx(expected, rel=1e-3)
+        # One percent, not one per mille. `advance()` rewinds the previous
+        # sample by exactly the fixture's gap, but the client divides by real
+        # elapsed time, which also contains however long this poll took. On a
+        # slow machine that is enough to miss a tighter bound, and the test is
+        # here to catch a wrong unit or a wrong divisor - errors of a factor,
+        # not of a fraction of a percent.
+        assert port["rx_bps"] == pytest.approx(expected, rel=1e-2)
         checked += 1
     assert checked, "no model port had a moving counter"
 

@@ -91,6 +91,15 @@ SPECS = [
         # Photo: ETH1 and ETH2 side by side on the underside.
         "blocks": [[[("rj45", 0)], [("rj45", 1)]]],
     },
+    {
+        "slug": "mikrotik_cap_ax",
+        "model": "RBcAPGi-5HaxD2HaxD",
+        "display": "MikroTik cAP ax",
+        # Same two RJ45 on the underside as the ac it replaces. Separate template
+        # only so the card names the hardware correctly; the geometry is identical,
+        # and the ac one would have fitted.
+        "blocks": [[[("rj45", 0)], [("rj45", 1)]]],
+    },
 ]
 
 

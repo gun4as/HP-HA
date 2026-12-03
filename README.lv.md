@@ -40,8 +40,9 @@ ražotāja privāto OID un tā iegūto nulli pasniegt kā mērījumu ir sliktāk
 nerādīt neko.
 
 Pārbaudīts pret Aruba 2540-48G-PoE+-4SFP+ (JL357A) ar ArubaOS-Switch 16.11, un
-pret RouterOS 7.20–7.22 uz astoņām iekārtām: hAP ac³, divām cAP ac, divām
-RB2011UiAS, RB951G, CRS309-1G-8S+ un CRS112-8G-4S.
+pret RouterOS 7.20–7.25 uz desmit iekārtām: hAP ac³, divām cAP ac, divām cAP ax,
+divām RB2011UiAS, RB951G, CRS309-1G-8S+ un CRS112-8G-4S — cAP ax pāris un hAP ac³
+uz 7.25.2 ar jauno `wifi` pakotni un jauno CAPsMAN.
 
 ### Zināmi trūkumi uz RouterOS
 
@@ -55,10 +56,17 @@ RB2011UiAS, RB951G, CRS309-1G-8S+ un CRS112-8G-4S.
   trunk klusē, nevis min. Apstiprināts uz visām astoņām iekārtām, ieskaitot divus
   CRS switch'us ar bridge VLAN filtering — tātad tā ir ražotāja, nevis konkrētas
   iekārtu klases īpašība.
-- **Bezvadu daļai vajag kontrolieri.** Pārvaldīta AP nespēj saskaitīt klientus uz
-  saviem radio — tā atbild vai nu neko, vai savu neizmantoto vietējo
-  konfigurāciju — tāpēc netviz radio parāda, bet skaitu ziņo kā nezināmu. Norādi
-  netviz arī uz CAPsMAN kontrolieri, un visas AP ir nosegtas.
+- **Bezvadu daļai vajag kontrolieri — ar veco bezvadu pakotni.** Pārvaldīta AP
+  nespēj saskaitīt klientus uz saviem radio — tā atbild vai nu neko, vai savu
+  neizmantoto vietējo konfigurāciju — tāpēc netviz radio parāda, bet skaitu ziņo
+  kā nezināmu. Norādi netviz arī uz CAPsMAN kontrolieri, un visas AP ir nosegtas.
+- **RouterOS jaunā `wifi` pakotne pa SNMP bezvadu daļu neatdod vispār.** Ne uz
+  AP, ne uz kontroliera. Izmērīts uz cAP ax un uz hAP ac³ ar jauno CAPsMAN, abi
+  uz 7.25.2: visas `mtxrWireless` tabulas tukšas, reģistrāciju un provizionēto
+  interfeisu tabulu nav vispār, un kopējais klientu skaits rāda 0, kamēr četri
+  radio apkalpo klientus. Tās pašas iekārtas stundu agrāk uz vecās pakotnes
+  ziņoja visu. To profils salabot nevar — MikroTik `/interface/wifi` MIB nav
+  publicējis. Porti, PoE, CPU un pārējais no tā necieš.
 
 ## Instalācija caur HACS
 
@@ -211,7 +219,7 @@ nav pieslēdzies, ir dīkstāvē, un krāsot to kā izslēgtu bija nepareizi.
 
 Priekšpanelī parādās arī radio — apaļoti bloki aiz portiem, ar joslas apzīmējumu
 `2.4G`, `5G`. Zaļš nozīmē, ka klienti ir pieslēgti, tumši zaļš — ka radio ir `up`,
-bet dīkstāvē, zils — ka radio pārvalda kontrolieris un šī iekārta savus klientus
+bet dīkstāvē, zils — ka radio provizionē kontrolieris un šī iekārta savus klientus
 saskaitīt nevar, pelēks — ka tas nestrādā; tooltip ir SSID, klientu skaits,
 vidējais signāls, trokšņu grīda un pārraides kvalitāte. Bloku dabū tikai tie radio, ko
 iekārta apkalpo pati: CAPsMAN kontrolieris ziņo vienu uz katru pārvaldīto AP, un
@@ -247,6 +255,7 @@ Modeļu izvēlnē ir veidne katram priekšpanelim, kas ir uzzīmēts no foto, bl
 | MikroTik RB951Ui-2HnD | 5 |
 | MikroTik hAP ac³ | 5 |
 | MikroTik cAP ac | 2 |
+| MikroTik cAP ax | 2 |
 
 Veidne pievieno **tikai ģeometriju**. Porti vienmēr nāk no iekārtas, un slots
 veidnē satur formu, pozīciju un to, kurš atrastais ports tajā ietilpst — nekad
@@ -505,6 +514,9 @@ MAC adrese nevar nonākt entītijā.
 - Radio vai ports, kas parādās pēc integrācijas pievienošanas, nedabū ne
   entītiju, ne bloku priekšpanelī, kamēr ieraksts netiek pārlādēts: abi tiek
   uzbūvēti vienreiz, ierakstam ielādējoties.
+- Radio, kas pazūd, atstāj savu entītiju kā nepieejamu. Entītijas ir atslēgtas
+  pēc interfeisa nosaukuma, tāpēc radio, kas atgriežas, savu vēsturi patur — bet
+  pārsaukts vai noņemts ir jāizmet ar roku.
 - Atmiņas sensori, lai gan atmiņa jau tiek aptaujāta abiem ražotājiem
 - LLDP kaimiņi (LLDP-MIB `1.0.8802.1.1.2.1.4.1.1`)
 - MAC tabula uz portu (`dot1dTpFdbPort`)

@@ -41,8 +41,9 @@ that belongs to somebody else and reporting the resulting zero as a measurement 
 worse than reporting nothing.
 
 Tested against an Aruba 2540-48G-PoE+-4SFP+ (JL357A) on ArubaOS-Switch 16.11, and
-against RouterOS 7.20–7.22 on eight devices: a hAP ac³, two cAP ac, two RB2011UiAS,
-an RB951G, a CRS309-1G-8S+ and a CRS112-8G-4S.
+against RouterOS 7.20–7.25 on ten devices: a hAP ac³, two cAP ac, two cAP ax, two
+RB2011UiAS, an RB951G, a CRS309-1G-8S+ and a CRS112-8G-4S — the cAP ax pair and
+the hAP ac³ on 7.25.2 with the newer `wifi` package and the new CAPsMAN.
 
 ### Known gaps on RouterOS
 
@@ -57,10 +58,19 @@ an RB951G, a CRS309-1G-8S+ and a CRS112-8G-4S.
   about access versus trunk rather than guessing. Confirmed across all eight
   devices, including two CRS switches with bridge VLAN filtering — so this is the
   vendor rather than a class of device.
-- **Wireless needs the controller.** A managed access point cannot count clients
-  on its own radios — it answers either nothing or its unused local configuration
-  — so netviz shows the radios but reports the count as unknown. Point it at the
-  CAPsMAN controller as well and every AP is covered.
+- **Wireless needs the controller, on the legacy wireless package.** A managed
+  access point cannot count clients on its own radios — it answers either nothing
+  or its unused local configuration — so netviz shows the radios but reports the
+  count as unknown. Point it at the CAPsMAN controller as well and every AP is
+  covered.
+- **RouterOS's newer `wifi` package reports no wireless over SNMP at all.** Not
+  on the access point, and not on the controller either. Measured on a cAP ax and
+  on a hAP ac³ running the new CAPsMAN, both on 7.25.2: every `mtxrWireless` table
+  is empty, the registration and provisioned-interface tables are gone, and the
+  client total reads 0 while four radios are serving. The same devices reported
+  everything an hour earlier on the legacy package. This is not something a
+  profile can fix — MikroTik has published no MIB for `/interface/wifi`. Ports,
+  PoE, CPU and the rest are unaffected.
 
 ## Installing through HACS
 
@@ -228,7 +238,7 @@ idle, and colouring it like a disabled one was wrong.
 
 Radios appear on the faceplate too, as rounded blocks after the ports, labelled
 by band — `2.4G`, `5G`. Green means clients are attached, dark green means up and
-idle, blue means a controller manages the radio and this device cannot count its
+idle, blue means a controller provisions the radio and this device cannot count its
 clients, grey means not running. The tooltip carries the SSID, client count,
 average signal, noise floor and transmit quality. Only radios the device serves
 itself get a block: a CAPsMAN controller reports one per managed access point,
@@ -265,6 +275,7 @@ from a photograph, alongside **Detect ports automatically**:
 | MikroTik RB951Ui-2HnD | 5 |
 | MikroTik hAP ac³ | 5 |
 | MikroTik cAP ac | 2 |
+| MikroTik cAP ax | 2 |
 
 A template contributes **geometry and nothing else**. The ports themselves always
 come from the device, and a slot in a template carries a shape, a position and
@@ -537,6 +548,9 @@ this is not it. A test asserts that no MAC address can reach an entity.
 - A radio or a port that appears after the integration was set up gets no
   entity and no faceplate block until the config entry is reloaded: both are
   built once, when the entry loads.
+- A radio that disappears leaves its entity behind as unavailable. Entities are
+  keyed by interface name, so a radio that comes back keeps its history, but one
+  that is renamed or removed has to be deleted by hand.
 - Memory sensors, although memory is already polled on both vendors
 - LLDP neighbours (LLDP-MIB `1.0.8802.1.1.2.1.4.1.1`)
 - MAC table per port (`dot1dTpFdbPort`)
